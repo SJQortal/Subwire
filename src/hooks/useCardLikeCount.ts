@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import {
   EnumCollisionStrength,
   QortalMetadata,
-  QortalSearchParams,
   useGlobal,
   useListReturn,
 } from 'qapp-core';
+import { loadTorqArticlePosts, withTorqLikes } from '../utils/torqPosts';
 
 // How long one search of every like is reused before cards search again.
 const LIKE_INDEX_MAX_AGE = 5 * 60 * 1000;
@@ -13,6 +13,11 @@ const LIKE_INDEX_MAX_AGE = 5 * 60 * 1000;
 const LIKE_INDEX_RETRY_DELAY = 30 * 1000;
 
 type LikeIndex = Map<string, QortalMetadata[]>;
+
+type LikeHelpers = Pick<
+  ReturnType<typeof useGlobal>,
+  'identifierOperations' | 'lists'
+>;
 
 let likeIndex: {
   expiresAt: number;
@@ -24,13 +29,15 @@ const seededFrom = new Map<string, LikeIndex>();
 
 // A like is a DOCUMENT whose identifier is h('like') + h(article identifier),
 // so a single prefix search on h('like') finds the likes of every article.
+// The likes of Torq posts that carry an article are added to its own.
 // Resolves to null when the search fails, which is logged once here rather
 // than by every card. `retry` searches again at once after a failure.
 function loadLikeIndex(
   likeHash: string,
-  search: (params: QortalSearchParams) => Promise<QortalMetadata[]>,
+  { identifierOperations, lists }: LikeHelpers,
   retry = false
 ) {
+  const search = lists.fetchResourcesResultsOnly;
   if (
     likeIndex &&
     Date.now() < likeIndex.expiresAt &&
@@ -42,18 +49,34 @@ function loadLikeIndex(
     expiresAt: Date.now() + LIKE_INDEX_MAX_AGE,
     promise: Promise.resolve<LikeIndex | null>(null),
   };
-  entry.promise = search({
-    service: 'DOCUMENT',
-    identifier: likeHash,
-    prefix: true,
-    limit: 0,
-  }).then(
-    (results) => {
+  entry.promise = Promise.all([
+    search({
+      service: 'DOCUMENT',
+      identifier: likeHash,
+      prefix: true,
+      limit: 0,
+    }),
+    loadTorqArticlePosts(identifierOperations, search),
+  ]).then(
+    async ([results, torq]) => {
       const index: LikeIndex = new Map();
       for (const like of results) {
         const likes = index.get(like.identifier);
         if (likes) likes.push(like);
         else index.set(like.identifier, [like]);
+      }
+      // Likes of Torq posts that carry an article count as its likes.
+      for (const [article, torqLikes] of torq.likes) {
+        const articleHash = await identifierOperations.hashString(
+          article,
+          EnumCollisionStrength.HIGH
+        );
+        if (!articleHash) continue;
+        const identifier = likeHash + articleHash;
+        index.set(
+          identifier,
+          withTorqLikes(index.get(identifier) ?? [], torqLikes)
+        );
       }
       return index;
     },
@@ -67,11 +90,6 @@ function loadLikeIndex(
   likeIndex = entry;
   return entry.promise;
 }
-
-type LikeHelpers = Pick<
-  ReturnType<typeof useGlobal>,
-  'identifierOperations' | 'lists'
->;
 
 /**
  * The likes on each of these articles (a like's name is the reader who gave
@@ -89,7 +107,7 @@ export async function loadArticleLikes(
   );
   if (!likeHash) return null;
   const [index, articleHashes] = await Promise.all([
-    loadLikeIndex(likeHash, lists.fetchResourcesResultsOnly, retry),
+    loadLikeIndex(likeHash, { identifierOperations, lists }, retry),
     Promise.all(
       articleIdentifiers.map((identifier) =>
         identifierOperations.hashString(identifier, EnumCollisionStrength.HIGH)
@@ -130,10 +148,10 @@ export function useCardLikeCount(articleIdentifier: string | undefined) {
         ),
       ]);
       if (!likeHash || !articleHash) return;
-      const index = await loadLikeIndex(
-        likeHash,
-        lists.fetchResourcesResultsOnly
-      );
+      const index = await loadLikeIndex(likeHash, {
+        identifierOperations,
+        lists,
+      });
       if (!index) return;
       const identifier = likeHash + articleHash;
       if (seededFrom.get(identifier) !== index) {

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   EnumCollisionStrength,
+  QortalMetadata,
   showError,
   showSuccess,
   useGlobal,
   useListReturn,
 } from 'qapp-core';
-import { likeArticle, unlikeArticle } from '../utils/articleQdn';
+import { likeArticle } from '../utils/articleQdn';
+import { loadTorqArticlePosts, withTorqLikes } from '../utils/torqPosts';
 
 /**
  * The like identifier of an article: hash('like') + hash(article identifier).
@@ -56,7 +58,8 @@ export interface ArticleLikes {
 }
 
 /**
- * Likes of one article, from a single search for its like identifier.
+ * Likes of one article, from a single search for its like identifier, with
+ * the likes of the Torq posts that carry it (each reader once).
  * Whether the current name has liked it is worked out from that list by
  * exact name, so a name that merely contains the user's name never counts.
  */
@@ -66,6 +69,9 @@ export function useArticleLikes(
 ): ArticleLikes {
   const { identifierOperations, auth, lists } = useGlobal();
   const [likeIdentifier, setLikeIdentifier] = useState<string | null>(null);
+  // Likes of the Torq posts that carry the article, every one of them: a
+  // reader's like is removed from each post too.
+  const [torqLikes, setTorqLikes] = useState<QortalMetadata[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [pending, setPending] = useState<{
     key: string;
@@ -76,6 +82,7 @@ export function useArticleLikes(
 
   useEffect(() => {
     setLikeIdentifier(null);
+    setTorqLikes([]);
     if (!shouldFetch || !articleIdentifier || !identifierOperations) {
       setIsLoading(false);
       return;
@@ -95,13 +102,21 @@ export function useArticleLikes(
           console.error('Failed to create like identifier');
           return;
         }
-        const res = await lists.fetchResourcesResultsOnly({
-          identifier: id,
-          service: 'DOCUMENT',
-          limit: 0,
-        });
+        const [res, torq] = await Promise.all([
+          lists.fetchResourcesResultsOnly({
+            identifier: id,
+            service: 'DOCUMENT',
+            limit: 0,
+          }),
+          loadTorqArticlePosts(
+            identifierOperations,
+            lists.fetchResourcesResultsOnly
+          ),
+        ]);
         if (cancelled) return;
-        lists.addList(id, res);
+        const fromTorq = torq.likes.get(articleIdentifier) ?? [];
+        lists.addList(id, withTorqLikes(res, fromTorq));
+        setTorqLikes(fromTorq);
         setLikeIdentifier(id);
       } catch (error) {
         console.error('Error fetching likes:', error);
@@ -154,11 +169,29 @@ export function useArticleLikes(
         );
         showSuccess('Article liked');
       } else {
-        await unlikeArticle(
-          articleIdentifier,
-          identifierOperations,
-          userName,
-          lists.deleteResource
+        // The SubWire like, if there is one, and the reader's likes of the
+        // Torq posts that carry the article, in one request.
+        const own = [
+          ...likes.filter(
+            (like) =>
+              like.identifier === likeIdentifier &&
+              sameName(like.name, userName)
+          ),
+          ...torqLikes.filter((like) => sameName(like.name, userName)),
+        ];
+        const toDelete = own.length
+          ? own
+          : likeIdentifier
+            ? [{ name: userName, identifier: likeIdentifier }]
+            : [];
+        if (!toDelete.length) throw new Error('No like to remove');
+        const deleteResource = lists.deleteResource;
+        await deleteResource(
+          toDelete.map((like) => ({
+            name: like.name,
+            service: 'DOCUMENT',
+            identifier: like.identifier,
+          }))
         );
         showSuccess('Like removed');
       }
@@ -179,6 +212,9 @@ export function useArticleLikes(
     identifierOperations,
     likedNow,
     pendingKey,
+    likes,
+    likeIdentifier,
+    torqLikes,
     lists.addNewResources,
     lists.deleteResource,
   ]);
