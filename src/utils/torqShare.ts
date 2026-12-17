@@ -13,12 +13,12 @@ import { articleLink } from './appLinks';
  * comment thread.
  */
 
-const TORQ_POST_APP_NAME = useTestIdentifiers
+export const TORQ_POST_APP_NAME = useTestIdentifiers
   ? 'test-social-2-dev2'
   : 'quitter';
-const TORQ_PUBLIC_SALT = '6hMqDBxky6j1G2wZEHgIiOeApj3x3CP8LQwg0Ok0RVc=';
-const TORQ_ENTITY_POST = 'POST';
-const TORQ_ENTITY_ROOT = 'ROOT';
+export const TORQ_PUBLIC_SALT = '6hMqDBxky6j1G2wZEHgIiOeApj3x3CP8LQwg0Ok0RVc=';
+export const TORQ_ENTITY_POST = 'POST';
+export const TORQ_ENTITY_ROOT = 'ROOT';
 
 export const TORQ_QAPP_NAME = 'Torq';
 export const TORQ_POST_MAX_CHARS = 2000;
