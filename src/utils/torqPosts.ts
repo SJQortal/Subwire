@@ -298,3 +298,19 @@ export function withTorqLikes(
   }
   return merged;
 }
+
+/**
+ * The post a comment written in Torq was most likely written under: the
+ * newest of the article's Torq posts made before the comment, else the
+ * first one. A comment doesn't name its post.
+ */
+export function postForComment(
+  posts: readonly CarryingPost[] | undefined,
+  commentCreated: number | undefined
+): CarryingPost | null {
+  if (!posts?.length) return null;
+  const before = commentCreated
+    ? posts.filter((post) => post.created <= commentCreated)
+    : [];
+  return before[before.length - 1] ?? posts[0];
+}

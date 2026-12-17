@@ -34,6 +34,7 @@ import { articleLink } from '../../utils/appLinks';
 import { CommentText } from './CommentText';
 import { CommentComposer } from './CommentComposer';
 import { TipBadge, type TipBadgeState } from './TipBadge';
+import { TorqPostChip } from './TorqPostChip';
 import type { CommentTips } from '../../hooks/useCommentTips';
 
 const MAX_DEPTH = 3;
@@ -306,13 +307,22 @@ export function CommentItem({
                 sx={{ height: 20, fontSize: '0.7rem' }}
               />
             )}
-            {otherApp && (
-              <Chip
-                label={otherApp}
-                size="small"
-                variant="outlined"
-                sx={{ height: 20, fontSize: '0.7rem' }}
+            {otherApp && otherApp.toLowerCase() === 'torq' ? (
+              <TorqPostChip
+                publisher={ctx.publisher}
+                articleIdentifier={ctx.articleIdentifier}
+                commentIdentifier={node.identifier}
+                commentCreated={node.created}
               />
+            ) : (
+              otherApp && (
+                <Chip
+                  label={otherApp}
+                  size="small"
+                  variant="outlined"
+                  sx={{ height: 20, fontSize: '0.7rem' }}
+                />
+              )
             )}
             {pending === 'sending' && (
               <Typography variant="caption" color="text.secondary">
